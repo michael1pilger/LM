@@ -1,0 +1,363 @@
+---
+title: "HW7"
+subtitle: "Linear Models"
+author: "Michael Pilger"
+date: last-modified
+format: 
+  html:
+    df-print: paged
+    embed-resources: true
+execute:
+  echo: true
+  message: false
+  warning: false
+---
+
+```{r}
+library(MASS)
+library(rms)  
+library(dplyr)
+library(tidyr)
+
+baseball_path <- "C:/Users/m1cha/OneDrive/Desktop/LINEAR_MODELS/Baseball2011.txt"
+housing_path  <- "C:/Users/m1cha/OneDrive/Desktop/LINEAR_MODELS/housing.csv"
+```
+
+# Part A — Baseball
+
+## A0. Load data
+
+```{r}
+bb <- read.delim(baseball_path, header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+
+bb$BA   <- bb$H / bb$AB
+bb$OBP  <- (bb$H + bb$BB + bb$HBP) / (bb$AB + bb$BB + bb$HBP + bb$SF)
+bb$X1B  <- bb$H - (bb$X2B + bb$X3B + bb$HR)
+bb$SLG  <- (bb$X1B + 2*bb$X2B + 3*bb$X3B + 4*bb$HR) / bb$AB
+bb$Win.p <- bb$W / bb$G
+
+bb_mod <- bb[, c("Win.p","BA","OBP","HR","ERA","FP","SLG")]
+summary(bb_mod)
+```
+
+## A1. Fit the full linreg model
+
+Model: $$
+Win.p = \beta_0 + \beta_1 BA + \beta_2 OBP + \beta_3 HR + \beta_4 ERA + \beta_5 FP + \beta_6 SLG + \varepsilon
+$$
+
+```{r}
+mod1 <- lm(Win.p ~ BA + OBP + HR + ERA + FP + SLG, data = bb_mod)
+s1 <- summary(mod1)
+s1
+```
+
+### A1.
+
+```{r}
+coef(mod1)
+```
+
+-   Intercept $\beta_0$The intercept is the predicted winning percentage when BA, OBP, HR, ERA, FP, and SLG are all 0, which is not a realistic baseball scenario, so it mainly functions as a baseline for the regression equation.
+-   Slope for example, $\beta_3$ for HR: Holding BA, OBP, ERA, FP, and SLG fixed, increasing HR by 1 is associated with an expected change of 0.00044 in winning percentage.
+
+## A2. fastbw selection with sls = 0.05; compare $R^2$
+
+```{r}
+#| label: a2-fastbw-005
+dd <- datadist(bb_mod); options(datadist = "dd")
+
+mod1_ols <- ols(Win.p ~ BA + OBP + HR + ERA + FP + SLG, data = bb_mod, x = TRUE, y = TRUE)
+fw_005 <- fastbw(mod1_ols, sls = 0.05)
+fw_005
+```
+
+```{r}
+kept_005 <- fw_005$names.kept
+
+if (length(kept_005) == 0) {
+  form_005 <- Win.p ~ 1
+} else {
+  form_005 <- as.formula(paste("Win.p ~", paste(kept_005, collapse = " + ")))
+}
+
+mod_005 <- lm(form_005, data = bb_mod)
+
+r2_full <- summary(mod1)$r.squared
+r2_005  <- summary(mod_005)$r.squared
+
+list(
+  kept_predictors_fastbw_0.05 = kept_005,
+  R2_full = r2_full,
+  R2_fastbw_0.05 = r2_005,
+  difference_R2 = r2_005 - r2_full
+)
+summary(mod_005)
+```
+
+$R^2$ cannot increase when you remove variables from an OLS model; it usually decreases slightly (or stays essentially unchanged if removed variables contributed almost nothing). The point of selection is to trade a small loss in in-sample fit for a simpler model with potentially better out-of-sample performance.
+
+## A3. fastbw with sls = 0.75
+
+```{r}
+fw_075 <- fastbw(mod1_ols, sls = 0.75)
+kept_075 <- names(fw_075$names.kept)
+removed_075 <- setdiff(c("BA","OBP","HR","ERA","FP","SLG"), kept_075)
+
+list(
+  kept_predictors_fastbw_0.75 = kept_075,
+  removed_predictors_fastbw_0.75 = removed_075,
+  n_removed = length(removed_075)
+)
+```
+
+-   `sls` is the “significance level to stay.” Predictors with p-values above `sls` are eligible for removal during backward elimination. Smaller `sls` is stricter; larger `sls` is more permissive.
+
+## A4. AIC for the full model via `extractAIC()`
+
+```{r}
+extractAIC(mod1)
+```
+
+-   No. AIC is only meaningful relative to other models fit to the same response on the same dataset; lower AIC is preferred.
+
+## A5. AIC-based selection using `stepAIC()`
+
+```{r}
+aic_back <- stepAIC(mod1, direction = "backward", trace = FALSE)
+summary(aic_back)
+
+vars_step_back <- attr(terms(aic_back), "term.labels")
+vars_step_back
+```
+
+```{r}
+list(
+  fastbw_sls_0.05 = kept_005,
+  stepAIC_backward = vars_step_back,
+  same_variables = setequal(kept_005, vars_step_back)
+)
+```
+
+-   No. They optimize different criteria: fastbw is p-value-threshold elimination, while stepAIC optimizes an information criterion balancing fit and complexity. Correlation among predictors and sampling noise can make these diverge.
+
+## A6. Why can predictors be non-significant in the full model but significant in the reduced model?
+
+```{r}
+summary(mod1)
+summary(aic_back)
+```
+
+Multicollinearity/shared variance. In the full model, correlated predictors inflate standard errors and weaken individual t-tests. After removing some predictors, remaining coefficients can become more precisely estimated, reducing SE and making p-values smaller.
+
+## A7. Forward AIC selection
+
+```{r}
+mod2 <- lm(Win.p ~ 1, data = bb_mod)
+
+aic_forward <- stepAIC(mod2, direction = "forward",
+                       scope = list(upper = formula(mod1), lower = formula(mod2)),
+                       trace = FALSE)
+
+summary(aic_forward)
+vars_step_forward <- attr(terms(aic_forward), "term.labels")
+vars_step_forward
+```
+
+# Part B
+
+Let Model 1 include predictors $x_1,x_2,x_3,x_4$, and Model 2 include only $x_3,x_4$.
+
+## B1. Is $R^2$ for Model 1 always larger than for Model 2?
+
+Yes. Adding predictors cannot decrease $R^2$ in OLS because the larger model contains the smaller model as a special case.
+
+## B2. Is adjusted $R^2$ for Model 1 always larger than for Model 2?
+
+No. Adjusted $R^2$ penalizes model complexity; if $x_1$ and $x_2$ don’t add enough explanatory power, adjusted $R^2$ can decrease.
+
+## B3. Is AIC for Model 1 always larger than for Model 2?
+
+No. AIC trades off fit and complexity; the larger model can have lower AIC if its improvement in fit outweighs the penalty for extra parameters.
+
+# Part C — Boulder County Assessor's Data
+
+## C0. Fit the specified model
+
+We will use:
+
+-   sqft, effective_year_built, nbr_baths_total, nbr_bed_room, total_finished_sqft, mainfloor_sqft, interaction: nbr_bed_room \* mainfloor_sqft
+
+```{r}
+housing <- read.csv(housing_path)
+housing <- na.omit(housing)
+
+# Confirm needed columns exist
+needed <- c("price","sqft","effective_year_built","nbr_baths_total","nbr_bed_room",
+            "total_finished_sqft","mainfloor_sqft")
+stopifnot(all(needed %in% names(housing)))
+
+mod_h1 <- lm(price ~ sqft + effective_year_built + nbr_baths_total +
+               nbr_bed_room + total_finished_sqft + mainfloor_sqft +
+               nbr_bed_room:mainfloor_sqft,
+             data = housing)
+summary(mod_h1)
+```
+
+## C1. fastbw selection
+
+```{r}
+ddh <- datadist(housing); options(datadist = "ddh")
+
+mod_h1_ols <- ols(price ~ sqft + effective_year_built + nbr_baths_total +
+                   nbr_bed_room + total_finished_sqft + mainfloor_sqft +
+                   nbr_bed_room:mainfloor_sqft,
+                 data = housing, x = TRUE, y = TRUE)
+
+fw_h <- fastbw(mod_h1_ols)   # default sls
+fw_h
+vars_fw_h <- names(fw_h$names.kept)
+vars_fw_h
+```
+
+## C2. stepAIC backward selection
+
+```{r}
+aic_h <- stepAIC(mod_h1, direction = "backward", trace = FALSE)
+summary(aic_h)
+
+vars_aic_h <- attr(terms(aic_h), "term.labels")
+vars_aic_h
+```
+
+## C3. Compare adjusted $R^2$ for both models. Which does adjusted $R^2$ select?
+
+```{r}
+# fastbw() returns kept terms as a character vector in $names.kept
+vars_fw_h <- fw_h$names.kept
+
+# Build formula safely (if none kept, use intercept-only)
+if (length(vars_fw_h) == 0) {
+  form_fw <- price ~ 1
+} else {
+  form_fw <- as.formula(paste("price ~", paste(vars_fw_h, collapse = " + ")))
+}
+
+mod_h_fw <- lm(form_fw, data = housing)
+
+adj_full <- summary(mod_h1)$adj.r.squared
+adj_fw   <- summary(mod_h_fw)$adj.r.squared
+adj_aic  <- summary(aic_h)$adj.r.squared
+
+list(
+  kept_predictors_fastbw = vars_fw_h,
+  adjR2_full = adj_full,
+  adjR2_fastbw_model = adj_fw,
+  adjR2_stepAIC_model = adj_aic
+)
+
+if (adj_fw > adj_aic) {
+  "Adjusted R^2 selects the FASTBW-selected model (higher adjusted R^2)."
+} else if (adj_aic > adj_fw) {
+  "Adjusted R^2 selects the STEPAIC-selected model (higher adjusted R^2)."
+} else {
+  "Adjusted R^2 is tied between the two models."
+}
+```
+
+# Part C4 — “Training-only” 4-fold consistency check
+
+We split housing into 4 random groups, then for each combination of 3 groups (4 combos total), run fastbw and stepAIC and record selected variables.
+
+```{r}
+set.seed(1842)
+
+n <- nrow(housing)
+fold_id <- sample(rep(1:4, length.out = n))
+housing$fold <- fold_id
+
+table(housing$fold)
+```
+
+```{r}
+#| label: c4-helper-functions
+get_step_vars <- function(df) {
+  m_full <- lm(price ~ sqft + effective_year_built + nbr_baths_total +
+                 nbr_bed_room + total_finished_sqft + mainfloor_sqft +
+                 nbr_bed_room:mainfloor_sqft,
+               data = df)
+  m_sel <- stepAIC(m_full, direction = "backward", trace = FALSE)
+  attr(terms(m_sel), "term.labels")
+}
+
+get_fastbw_vars <- function(df) {
+  dd_name <- paste0("dd_", paste(sample(letters, 8, replace = TRUE), collapse = ""))
+
+  dd_obj <- datadist(df)
+
+  assign(dd_name, dd_obj, envir = .GlobalEnv)
+  options(datadist = dd_name)
+
+  m_full_ols <- ols(
+    price ~ sqft + effective_year_built + nbr_baths_total +
+      nbr_bed_room + total_finished_sqft + mainfloor_sqft +
+      nbr_bed_room:mainfloor_sqft,
+    data = df, x = TRUE, y = TRUE
+  )
+
+  fw <- fastbw(m_full_ols)  # default sls
+  fw$names.kept
+}
+
+train_sets <- list(
+  "train_123" = housing %>% filter(fold %in% c(1,2,3)),
+  "train_124" = housing %>% filter(fold %in% c(1,2,4)),
+  "train_134" = housing %>% filter(fold %in% c(1,3,4)),
+  "train_234" = housing %>% filter(fold %in% c(2,3,4))
+)
+```
+
+```{r}
+results <- lapply(names(train_sets), function(nm) {
+  df <- train_sets[[nm]]
+  step_vars <- get_step_vars(df)
+  fast_vars <- get_fastbw_vars(df)
+
+  tibble(
+    training_data = nm,
+    method = c("stepAIC_backward", "fastbw_default"),
+    selected_predictors = c(
+      paste(step_vars, collapse = ", "),
+      paste(fast_vars, collapse = ", ")
+    ),
+    n_selected = c(length(step_vars), length(fast_vars))
+  )
+}) %>% bind_rows()
+
+results
+```
+
+## C4 Conclusion: Which method seems more consistent?
+
+A “consistent” method here means it tends to choose the same (or very similar) predictor sets across the four training subsets.
+
+```{r}
+consistency <- results %>%
+  group_by(method, selected_predictors) %>%
+  summarise(count = n(), .groups = "drop") %>%
+  arrange(method, desc(count))
+
+consistency
+```
+
+```{r}
+cons_summary <- consistency %>%
+  group_by(method) %>%
+  summarise(max_same_set_count = max(count), .groups = "drop") %>%
+  arrange(desc(max_same_set_count))
+
+cons_summary
+```
+
+\- If a method repeatedly returns the *same predictor set* across the 4 training subsets, it’s more consistent under sampling variation.\
+- If it changes often, the selection is sensitive to which observations are included (often due to correlated predictors and borderline p-values/AIC differences).

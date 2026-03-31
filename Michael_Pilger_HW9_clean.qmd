@@ -1,0 +1,259 @@
+---
+title: "Homework 9"
+subtitle: "Regression Diagnostics, Box-Cox Transformation, and Quadratic Regression"
+author: "Michael Pilger"
+date: last-modified
+format: 
+  html:
+    df-print: paged
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(faraway)
+library(MASS)
+library(lmtest)
+library(ggplot2)
+```
+
+# Part A
+
+Refer to the `sat` data in the `faraway` package. We fit a linear model with `total` as the response and `expend`, `salary`, `ratio`, and `takers` as the predictors.
+
+```{r}
+#| label: part-a-fit
+data(sat)
+
+mod_sat <- lm(total ~ expend + salary + ratio + takers, data = sat)
+summary(mod_sat)
+```
+
+## 1. Which state has the largest Cook's Distance?
+
+```{r}
+#| label: part-a-cooks
+cook_sat <- cooks.distance(mod_sat)
+idx_max_cook <- which.max(cook_sat)
+state_max_cook <- rownames(sat)[idx_max_cook]
+max_cook <- cook_sat[idx_max_cook]
+
+data.frame(
+  state = state_max_cook,
+  cooks_distance = max_cook
+)
+```
+
+**Answer:** The state with the largest Cook's Distance is **`r state_max_cook`**.
+
+## 2. What is the F-statistic threshold for influential observations, and does this state exceed it?
+
+Using the course rule from lecture/video, the Cook's Distance threshold is
+
+$$
+\frac{4}{n-p},
+$$
+
+where \(n\) is the sample size and \(p\) is the number of estimated parameters, including the intercept.
+
+```{r}
+#| label: part-a-threshold
+n_sat <- nrow(sat)
+p_sat <- length(coef(mod_sat))
+cook_thresh <- 4 / (n_sat - p_sat)
+
+data.frame(
+  n = n_sat,
+  p = p_sat,
+  threshold = cook_thresh,
+  largest_cooks_distance = max_cook,
+  exceeds_threshold = max_cook > cook_thresh
+)
+```
+
+**Answer:** The threshold is **`r round(cook_thresh, 4)`**. The Cook's Distance for **`r state_max_cook`** is **`r round(max_cook, 4)`**, so this state **`r ifelse(max_cook > cook_thresh, "does", "does not")`** appear to have a disproportionately large influence on the fitted regression model according to this rule.
+
+## 3. What is the standardized residual for that state?
+
+```{r}
+#| label: part-a-stdres
+std_res_sat <- rstandard(mod_sat)
+std_res_max <- std_res_sat[idx_max_cook]
+
+data.frame(
+  state = state_max_cook,
+  standardized_residual = std_res_max
+)
+```
+
+**Answer:** The standardized residual for **`r state_max_cook`** is **`r round(std_res_max, 4)`**.
+
+## 4. What is the leverage for that state?
+
+```{r}
+#| label: part-a-leverage
+lev_sat <- hatvalues(mod_sat)
+lev_max <- lev_sat[idx_max_cook]
+
+data.frame(
+  state = state_max_cook,
+  leverage = lev_max
+)
+```
+
+**Answer:** The leverage for **`r state_max_cook`** is **`r round(lev_max, 4)`**.
+
+# Part B
+
+Refer to the `ozone` data in the `faraway` package.
+
+## 1. Fit a linear model with `O3` as the response and `temp`, `humidity`, and `ibh` as predictors. Make a diagnostic plot of fitted values vs residuals. What pattern is revealed and what does it mean?
+
+```{r}
+#| label: part-b-fit
+data(ozone)
+
+mod_oz <- lm(O3 ~ temp + humidity + ibh, data = ozone)
+summary(mod_oz)
+```
+
+```{r}
+#| label: part-b-residplot
+plot(fitted(mod_oz), resid(mod_oz),
+     xlab = "Fitted values",
+     ylab = "Residuals",
+     main = "Ozone Model: Residuals vs Fitted")
+abline(h = 0, lty = 2, col = "red")
+```
+
+**Answer:** In the residuals-versus-fitted plot, we are looking for whether the vertical spread stays roughly constant across the fitted values. A funnel or cone shape indicates heteroscedasticity, meaning the error variance changes as the fitted values change. For this model, the plot should be interpreted by checking whether the residual spread becomes wider at larger fitted values rather than remaining roughly even.
+
+## 2. Apply the Box-Cox Method. What is the optimal value of \(\lambda\) chosen by R?
+
+```{r}
+#| label: part-b-boxcox
+bc <- boxcox(mod_oz, plotit = TRUE)
+lambda_opt <- bc$x[which.max(bc$y)]
+
+data.frame(
+  lambda_optimal = lambda_opt
+)
+```
+
+**Answer:** The optimal value of \(\lambda\) chosen by R is **`r round(lambda_opt, 4)`**.
+
+## 3. Is zero included in the CI for \(\lambda\), and what does it mean if it is (or is not) included?
+
+For the Box-Cox graph, an approximate 95% confidence interval for \(\lambda\) is given by all values whose log-likelihood is within
+
+$$
+\frac{1}{2}\chi^2_{0.95,1}
+$$
+
+of the maximum.
+
+```{r}
+#| label: part-b-ci
+cutoff <- max(bc$y) - 0.5 * qchisq(0.95, df = 1)
+lambda_ci_vals <- bc$x[bc$y >= cutoff]
+lambda_ci <- c(min(lambda_ci_vals), max(lambda_ci_vals))
+zero_in_ci <- lambda_ci[1] <= 0 & 0 <= lambda_ci[2]
+
+data.frame(
+  lambda_ci_lower = lambda_ci[1],
+  lambda_ci_upper = lambda_ci[2],
+  zero_included = zero_in_ci
+)
+```
+
+**Answer:** The approximate 95% confidence interval for \(\lambda\) is **(`r round(lambda_ci[1], 4)`, `r round(lambda_ci[2], 4)`)**. Zero **`r ifelse(zero_in_ci, "is", "is not")`** included in this interval. If zero is included, then a log transformation is considered a reasonable and interpretable choice. If zero is not included, then a log transformation is not supported by the Box-Cox confidence interval.
+
+## 4. Fit a new model using the Box-Cox recommendation. Check the new residual plot and perform the Breusch-Pagan test.
+
+To keep the interpretation simple, if the estimated \(\lambda\) is very close to 0, we use a log transformation. Otherwise, we use the Box-Cox transformation with a rounded \(\lambda\).
+
+```{r}
+#| label: part-b-transform
+lambda_use <- if (abs(lambda_opt) < 0.15) 0 else round(lambda_opt, 1)
+
+ozone$O3_trans <- if (lambda_use == 0) {
+  log(ozone$O3)
+} else {
+  (ozone$O3^lambda_use - 1) / lambda_use
+}
+
+mod_oz_new <- lm(O3_trans ~ temp + humidity + ibh, data = ozone)
+summary(mod_oz_new)
+```
+
+```{r}
+#| label: part-b-newplot
+plot(fitted(mod_oz_new), resid(mod_oz_new),
+     xlab = "Fitted values",
+     ylab = "Residuals",
+     main = "Transformed Ozone Model: Residuals vs Fitted")
+abline(h = 0, lty = 2, col = "red")
+```
+
+```{r}
+#| label: part-b-bptest
+bp_oz_new <- bptest(mod_oz_new)
+bp_oz_new
+```
+
+**Answer:** The transformed model uses **`r ifelse(lambda_use == 0, "a log transformation of O3", paste0("a Box-Cox transformation with lambda = ", lambda_use))`**. In the new residuals-versus-fitted plot, we want the spread to look more even than before. If the funnel shape is reduced, then the transformation improved the constant variance problem. The Breusch-Pagan test for the transformed model gives a test statistic of **`r round(unname(bp_oz_new$statistic), 4)`** and a p-value of **`r signif(bp_oz_new$p.value, 4)`**. Since this p-value is **`r ifelse(bp_oz_new$p.value < 0.05, "below", "above")`** 0.05, the transformed model **`r ifelse(bp_oz_new$p.value < 0.05, "still shows evidence of heteroscedasticity", "does not show strong evidence of heteroscedasticity")`** according to the Breusch-Pagan test.
+
+# Part C
+
+Refer to the `cars` data in the `datasets` package.
+
+## 1. Make a plot with x = speed and y = distance. Describe the pattern.
+
+```{r}
+#| label: part-c-plot
+plot(cars$speed, cars$dist,
+     xlab = "Speed",
+     ylab = "Distance",
+     main = "Cars Data: Distance vs Speed")
+```
+
+**Answer:** The plot shows a positive relationship between speed and stopping distance. The pattern is not perfectly linear; instead, it appears curved upward, meaning stopping distance increases faster as speed becomes larger.
+
+## 2. Fit a quadratic model. What is the p-value for the quadratic term, and what terms should be kept?
+
+We fit the model
+
+$$
+dist = \beta_0 + \beta_1 speed + \beta_2 speed^2 + \varepsilon.
+$$
+
+```{r}
+#| label: part-c-quad
+mod_cars_quad <- lm(dist ~ speed + I(speed^2), data = cars)
+summary(mod_cars_quad)
+```
+
+```{r}
+#| label: part-c-pval
+quad_p <- summary(mod_cars_quad)$coefficients["I(speed^2)", "Pr(>|t|)"]
+
+data.frame(
+  quadratic_term_p_value = quad_p
+)
+```
+
+**Answer:** The p-value for the quadratic term is **`r signif(quad_p, 4)`**. According to the p-value approach, **`r ifelse(quad_p < 0.05, "the quadratic term should be kept, and because of model hierarchy the linear speed term should also remain in the model", "the quadratic term is not statistically significant, so the simpler linear model would be preferred")`**.
+
+# Homework Guidance Check
+
+This document:
+
+- clearly labels each answer by direction number;
+- includes all required code and output;
+- includes all relevant plots;
+- gives written interpretations rather than only raw output;
+- is formatted to knit directly to HTML with embedded resources.

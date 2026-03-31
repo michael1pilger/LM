@@ -1,0 +1,132 @@
+---
+title: "Homework 10"
+subtitle: "OLS vs Ridge Regression on Red Wine Quality"
+author: "Michael Pilger"
+date: last-modified
+format: 
+  html:
+    df-print: paged
+    embed-resources: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(glmnet)
+
+rmse <- function(actual, predicted) {
+  sqrt(mean((actual - predicted)^2))
+}
+
+train_path <- "C:/Users/m1cha/OneDrive/Desktop/LINEAR_MODELS/red_wine_train.csv"
+test_path  <- "C:/Users/m1cha/OneDrive/Desktop/LINEAR_MODELS/red_wine_test.csv"
+```
+
+# Data
+
+```{r}
+#| label: load-data
+wine_train <- read.csv(train_path)
+wine_test  <- read.csv(test_path)
+
+dim(wine_train)
+dim(wine_test)
+names(wine_train)
+```
+
+The response variable is `quality`, and all remaining variables are used as predictors.
+
+# 1.
+
+Fit an OLS model to the training data that predicts wine quality from all other variables. Report the RMSE on the test data.
+
+```{r}
+#| label: ols-fit
+mod_ols <- lm(quality ~ ., data = wine_train)
+summary(mod_ols)
+```
+
+```{r}
+#| label: ols-rmse
+pred_ols <- predict(mod_ols, newdata = wine_test)
+rmse_ols <- rmse(wine_test$quality, pred_ols)
+
+data.frame(
+  model = "OLS",
+  test_rmse = rmse_ols
+)
+```
+
+The RMSE for the OLS model on the test data is 0.647.
+
+# 2.
+
+Fit a ridge regression model to the training data that predicts wine quality from all other variables. What value is recommended by `cv.glmnet()` as the `lambda` value minimizing the MSE/RMSE?
+
+```{r}
+#| label: ridge-cv
+x_train <- model.matrix(quality ~ ., data = wine_train)[, -1]
+y_train <- wine_train$quality
+
+x_test <- model.matrix(quality ~ ., data = wine_test)[, -1]
+y_test <- wine_test$quality
+
+set.seed(1)
+cv_ridge <- cv.glmnet(x_train, y_train, alpha = 0)
+
+plot(cv_ridge)
+```
+
+```{r}
+#| label: ridge-lambdas
+data.frame(
+  lambda_min = cv_ridge$lambda.min,
+  lambda_1se = cv_ridge$lambda.1se
+)
+```
+
+The value of `lambda` recommended by `cv.glmnet()` that minimizes the cross-validated error is 0.0676.
+
+# 3.
+
+`lambda.1se` applies more shrinkage because it is the larger penalty value. We may want more shrinkage because it pulls the regression coefficients closer to zero, which can reduce overfitting, improve prediction stability, and help address multicollinearity.
+
+# 4.
+
+For the ridge regression model fit to the training data, what is the RMSE on the test data using `lambda.min`? How does the prediction performance compare to the OLS model?
+
+```{r}
+#| label: ridge-rmse
+pred_ridge_min <- predict(cv_ridge, s = "lambda.min", newx = x_test)
+rmse_ridge_min <- rmse(y_test, pred_ridge_min)
+
+data.frame(
+  model = c("OLS", "Ridge (lambda.min)"),
+  test_rmse = c(rmse_ols, rmse_ridge_min)
+)
+```
+
+```{r}
+#| label: rmse-comparison
+rmse_difference <- rmse_ridge_min - rmse_ols
+
+data.frame(
+  rmse_ols = rmse_ols,
+  rmse_ridge_lambda_min = rmse_ridge_min,
+  difference_ridge_minus_ols = rmse_difference
+)
+```
+
+The RMSE for the ridge regression model using `lambda.min` is 0.645. Compared with the OLS model, ridge regression using `lambda.min` performs ever so slightly better on the test data.
+
+# 5.
+
+OLS parameter estimates are unbiased when the standard linear model assumptions hold, meaning that across repeated samples the estimator is centered at the true parameter value. Ridge regression estimates are biased because the penalty deliberately shrinks the coefficients toward zero. In general, an estimator is unbiased if its expected value equals the true parameter, and biased if its expected value does not equal the true parameter.
+
+# 6.
+
+I would use ridge regression here because it gives lower test RMSE, so it provides slightly better OOS prediction, even though it is a little less interpretable than OLS. This could go either way though since the difference is so minor.

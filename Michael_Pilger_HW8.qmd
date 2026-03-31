@@ -1,0 +1,116 @@
+---
+title: "HW8"
+subtitle: "Linear Models"
+author: "Michael Pilger"
+date: last-modified
+format: 
+  html:
+    df-print: paged
+    embed-resources: true
+execute:
+  echo: true
+  message: false
+  warning: false
+---
+
+## Setup
+
+```{r}
+library(tidyverse)
+library(lmtest)
+
+data_path <- "C:/Users/m1cha/OneDrive/Desktop/LINEAR_MODELS/BreadPeace.txt"
+bp <- read.table(data_path, header = TRUE)
+
+mod <- lm(vote ~ growth + killed, data = bp)
+
+summary(mod)
+```
+
+## 1. Constant Variance
+
+### Residuals vs Fitted Plot
+
+```{r}
+plot(mod$fitted.values, resid(mod),
+     xlab = "Fitted values",
+     ylab = "Residuals",
+     main = "Residuals vs Fitted")
+abline(h = 0, lty = 2, col = "gold")
+```
+
+The residuals-versus-fitted plot is used to assess whether the spread of the residuals is roughly constant across the range of fitted values. For the constant variance assumption to look reasonable, the residuals should appear as a random cloud around 0 with about the same vertical spread at low and high fitted values.
+
+### Breusch-Pagan Test
+
+```{r}
+bp_test <- bptest(mod)
+bp_test
+```
+
+The Breusch-Pagan test has null hypothesis $H_0$: homoskedasticity and alternative hypothesis $H_a$: non-heteroskedasticity. The p-value is 0.55. Because this p-value is greater than 0.05, we fail to reject the null hypothesis. Therefore, the BP test suggests that there is not strong evidence to determine an overturning.
+
+### Compare Plot and BP Test
+
+The conclusions from the plot and the BP test are not really aligned. That can happen because the plot is a visual, informal diagnostic, while the BP test is a formal hypothesis test.
+
+### Test Power and Constant Variance
+
+Test power is the probability that a test correctly detects a violation when a violation is truly present. In the context of testing constant variance, low power means the test may fail to detect heteroskedasticity even if the error variance is actually non-constant, especially in small samples. High power means the test is more likely to detect heteroskedasticity when it exists.
+
+## 2. Normality Assumption
+
+### Q-Q Plot of Residuals
+
+```{r}
+qqnorm(resid(mod), main = "Q-Q Plot of Residuals")
+qqline(resid(mod), col = "navy")
+```
+
+In a Q-Q plot, the residuals should fall close to the reference line if the Normality Assumption is reasonable. We mainly look for strong curvature, large tail departures, or obvious outliers away from the line. Here, the points look very close to the line overall, so the normality assumption appears reasonable.
+
+### Shapiro-Wilk Test
+
+```{r}
+shap <- shapiro.test(resid(mod))
+shap
+```
+
+The p-value for the Shapiro-Wilk test is 0.91. Because this p-value is greater than 0.05, we fail to reject the null hypothesis of normality. Thus, this test indicates that there is not strong evidence against normality.
+
+### Overall Conclusion About Normality
+
+Based on both the Q-Q plot and the Shapiro-Wilk test, I conclude that the residuals are reasonably close to normal for the model. This conclusion uses both the visual evidence from the Q-Q plot and the formal p-value from the Shapiro-Wilk test.
+
+### Test Power for the Shapiro-Wilk Test
+
+For the Shapiro-Wilk test, power is the probability of correctly detecting non-normality when the residuals are truly not normal. Low power means the test may miss real non-normality, especially with small sample sizes. High power means the test is more likely to detect departures from normality, although with very large samples even small, practically unimportant departures can become statistically significant.
+
+## 3. Independence of Residuals
+
+### Durbin-Watson Test
+
+```{r}
+dw <- dwtest(mod)
+dw
+```
+
+The p-value for the Durbin-Watson test is 0.78. Because this p-value is greater than 0.05, we fail to reject the null hypothesis of independent errors. Therefore, the test suggests that there is not strong evidence against independence.
+
+### Test Power for the Durbin-Watson Test
+
+For the Durbin-Watson test, power is the probability of correctly detecting autocorrelation when autocorrelation is truly present. Low power means the test may fail to detect dependence among residuals, especially when the sample size is small or the autocorrelation is weak. High power means the test is more likely to detect dependence when it actually exists.
+
+## 4. Five Linear Model Assumptions and Overall Conclusion
+
+The five main assumptions for a linear regression model are:
+
+1.  Linearity: the mean of the response is a linear function of the predictors.
+2.  Independence: the errors are independent of each other.
+3.  Constant variance: the errors have the same variance at all levels of the predictors/fitted values.
+4.  Normality: the errors (or residuals) are approximately normally distributed.
+5.  Mean zero / correct model specification: the errors have mean 0 given the predictors, which is tied to using an appropriate model form.
+
+### Overall Conclusion
+
+Based on the diagnostics and tests above, the assumptions for this model are supported. In particular, the evidence suggests no strong evidence of heteroskedasticity, and no strong evidence against normality. Because this dataset has few observations, these formal tests should be interpreted cautiously, since small samples can reduce power.

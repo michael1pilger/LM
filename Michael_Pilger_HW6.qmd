@@ -1,0 +1,380 @@
+---
+title: "Homework 6"
+subtitle: "Correlation matrices, VIFs, eigenvalues, and interpretation - LM"
+author: "Michael Pilger"
+date: last-modified
+format:
+  html:
+    df-print: paged
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+editor: 
+  markdown: 
+    wrap: 72
+---
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(faraway)
+library(knitr)
+library(ggplot2)
+library(viridis)
+library(gridExtra)
+```
+
+# Part A — `savings`
+
+## A1. Correlation matrix for predictors & multicollinearity prediction
+
+Use predictors: `pop15`, `pop75`, `dpi`, `ddpi`.
+
+```{r}
+#| label: A1-load-savings
+data(savings, package = "faraway")
+glimpse(savings)
+
+predA <- savings %>% select(pop15, pop75, dpi, ddpi)
+corA <- cor(predA)
+round(corA, 3)
+```
+
+------------------------------------------------------------------------
+
+## A2. Fit the model
+
+Model: `sr ~ pop15 + pop75 + dpi + ddpi`
+
+```{r}
+#| label: A2-fit-full-model
+m_full <- lm(sr ~ pop15 + pop75 + dpi + ddpi, data = savings)
+summary(m_full)
+```
+
+```{r}
+#| label: A2-r2
+r2_full <- summary(m_full)$r.squared
+r2_full
+```
+
+Proportion of variation explained (R\^2): 0.338
+
+------------------------------------------------------------------------
+
+## A3. VIFs + largest VIF + rule-of-thumb conclusion
+
+### A3a. VIFs 1
+
+```{r}
+#| label: A3-vif-faraway
+vif_full <- faraway::vif(m_full)
+vif_full
+```
+
+```{r}
+#| label: A3-largest-vif
+largest_vif <- max(vif_full)
+largest_vif
+```
+
+Largest VIF: 6.63
+
+### A3b. VIFs
+
+By definition, for each predictor $X_j$:
+
+$$
+\text{VIF}_j = \frac{1}{1 - R_j^2},
+$$
+
+where $R_j^2$ is from regressing $X_j$ on the other predictors.
+
+```{r}
+pred_names <- colnames(predA)
+
+vif_by_hand <- map_dbl(pred_names, function(v) {
+  others <- setdiff(pred_names, v)
+  mod_j <- lm(reformulate(others, response = v), data = savings)
+  R2_j <- summary(mod_j)$r.squared
+  1/(1 - R2_j)
+})
+names(vif_by_hand) <- pred_names
+vif_by_hand
+```
+
+\
+There is moderate concern about multicollinearity with a VIF value
+between 5 and 6.
+
+------------------------------------------------------------------------
+
+## A4. Eigenvalues of predictor matrix & value of λ_min
+
+```{r}
+#| label: A4-eigenvalues
+eigA <- eigen(corA)
+eig_vals <- eigA$values
+eig_vals
+```
+
+```{r}
+#| label: A4-lambda-min
+lambda_min <- min(eig_vals)
+lambda_min
+```
+
+λ_min: 0.089
+
+------------------------------------------------------------------------
+
+## A5. Compute κ
+
+$$
+\kappa = \sqrt{\frac{\lambda_{\max}}{\lambda_{\min}}}.
+$$
+
+```{r}
+#| label: A5-kappa
+lambda_max <- max(eig_vals)
+kappa <- sqrt(lambda_max / lambda_min)
+c(lambda_max = lambda_max, lambda_min = lambda_min, kappa = kappa)
+```
+
+\
+With kappa of around 5 and very small eigenvalues, it is unlikely that
+multicollinearity is present in this model.
+
+------------------------------------------------------------------------
+
+## A6. Do VIF and eigenvalue rules agree?
+
+Yes, both diagnostics point to at most mild multicollinearity. A largest
+VIF of 5.3 is right around the “moderate concern” cutoff, while your
+eigenvalues (0.08 to 2.6) and condition index κ≈5.4 are nowhere near the
+levels typically associated with serious collinearity (e.g., k\>30 or
+eigenvalues extremely close to 0).
+
+------------------------------------------------------------------------
+
+## A7. Is multicollinearity present?
+
+I’d say mild multicollinearity is present, but it’s not severe enough to
+treat as a major problem. The VIF suggests some redundancy among
+predictors, yet the small κ\kappaκ and eigenvalues indicate the
+predictors are not close to a linear dependency, so coefficient
+estimates shouldn’t be wildly unstable—just a bit less precise than in a
+low-correlation setting.
+
+------------------------------------------------------------------------
+
+## A8. Fit reduced model
+
+Model: `sr ~ pop15 + pop75 + ddpi`
+
+```{r}
+#| label: A8-fit-reduced
+m_red <- lm(sr ~ pop15 + pop75 + ddpi, data = savings)
+summary(m_red)
+```
+
+```{r}
+#| label: A8-r2-reduced
+r2_red <- summary(m_red)$r.squared
+r2_red
+```
+
+R\^2 (reduced model): 0.336
+
+------------------------------------------------------------------------
+
+## A9. Compare R\^2 with/without dpi
+
+```{r}
+#| label: A9-compare-r2
+c(R2_full = r2_full, R2_reduced = r2_red, delta = r2_full - r2_red)
+```
+
+dpi could be “redundant” with other predictors, and doesn't seem to be a
+great one anyway since R_2 of the full model barely changed.
+
+------------------------------------------------------------------------
+
+# Part B — Boulder County Housing
+
+## B0. Load housing data
+
+```{r}
+#| label: B0-load-housing
+#| warning: true
+housing_path <- "housing.csv"
+
+cat("Working directory:", getwd(), "\n")
+cat("File exists? ", file.exists(housing_path), "\n")
+
+if (!file.exists(housing_path)) {
+  cat("Files in working directory:\n")
+  print(list.files())
+  stop("Could not find housing.csv. Put it in the same folder as this .qmd, or update housing_path.")
+}
+
+housing <- read_csv(housing_path, show_col_types = FALSE)
+glimpse(housing)
+```
+
+------------------------------------------------------------------------
+
+## B1. Correlation matrix for price
+
+Variables: `nbr_bed_room`, `nbr_baths_total`, `total_finished_sqft`,
+`bsmt_sqft`, `mainfloor_sqft`, `effective_year_built`, and `price`.
+
+```{r}
+#| label: B1a-corr-matrix
+dfB <- housing %>%
+  select(price, nbr_bed_room, nbr_baths_total, total_finished_sqft,
+         bsmt_sqft, mainfloor_sqft, effective_year_built) %>%
+  drop_na()
+
+corB <- cor(dfB)
+round(corB, 3)
+```
+
+### B1b. Do you suspect multicollinearity among explanatory variables?
+
+Yes, there’s a credible multicollinearity concern because several
+predictors are fairly strongly correlated with each other, especially
+the size/bathroom variables. In particular, `total_finished_sqft` is
+highly correlated with both `mainfloor_sqft` (0.731) and
+`nbr_baths_total` (0.729), and `nbr_baths_total` is also moderately
+correlated with `effective_year_built` (0.516), which means these
+predictors overlap in what they’re capturing.
+
+### B1c. Which variables seem useful for predicting price?
+
+The most useful predictors for `price` look like the ones with the
+strongest correlations with `price`: `total_finished_sqft` (0.675),
+`mainfloor_sqft` (0.577), and `nbr_baths_total` (0.537), with
+`bsmt_sqft` (0.416) and `effective_year_built` (0.398) also contributing
+moderate signal. By contrast, `nbr_bed_room` has a weak relationship
+with price (0.236), so I’d expect it to be less predictive once the
+square-footage and bathroom variables are in the model.
+
+------------------------------------------------------------------------
+
+## B2. Fit multiple linear regression model for price
+
+Model:
+`price ~ nbr_bed_room + nbr_baths_total + total_finished_sqft + bsmt_sqft + mainfloor_sqft + effective_year_built`
+
+```{r}
+#| label: B2-fit-price-model
+m_price <- lm(price ~ nbr_bed_room + nbr_baths_total + total_finished_sqft +
+                bsmt_sqft + mainfloor_sqft + effective_year_built,
+              data = dfB)
+
+summary(m_price)
+```
+
+### B2b. Which variables are not significant that you expected to be significant?
+
+Based on the correlation matrix, I expected `nbr_baths_total` (corr with
+price = 0.537) and `effective_year_built` (0.398) to be significant
+predictors, but in the multiple regression neither is statistically
+significant (`p = 0.425` and `p = 0.188`, respectively). This likely
+happens because these variables share overlapping information with the
+square-footage variables, so once sqft is in the model their unique
+contribution is small and the standard errors inflate.
+
+### B2c. Bedroom slope sign surprise
+
+I would expect the sign of the `nbr_bed_room` slope to be positive from
+the correlation matrix because `corr(price, nbr_bed_room) = 0.236`, but
+the fitted multiple regression estimate is negative (-63,770). A
+plausible explanation is multicollinearity/confounding with home size:
+holding `total_finished_sqft`, `mainfloor_sqft`, `bsmt_sqft`, and
+bathrooms fixed, “more bedrooms” can mean the same total space is
+chopped into more rooms, which can be associated with lower-end layouts
+and thus lower price. This is the classic “overall trend vs
+holding-other-variables-fixed trend” mismatch.
+
+------------------------------------------------------------------------
+
+## B3. Run the provided plotting code
+
+### B3a.
+
+```{r}
+#| label: B3a-run-code
+library(ggplot2)
+library(viridis)
+library(gridExtra)
+
+myTheme <- theme(
+  plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+  plot.subtitle = element_text(size = 11, hjust = 0.5),
+  axis.title = element_text(size = 11),
+  axis.text = element_text(size = 9),
+  legend.position = "top")
+
+p1 <- ggplot(data = housing, aes(x = nbr_bed_room, y = price, color = as.ordered(nbr_baths_total), group = as.ordered(nbr_baths_total))) +
+  geom_smooth(method = "lm", se = F) +
+  scale_color_viridis_d(
+    option = "plasma",    
+    direction = 1,        
+    name = "Total Bathrooms") +
+  theme_minimal() + 
+  labs(
+    title = "Relationship Between Number of Bedrooms and Price",
+    subtitle = "Grouped by Total Number of Bathrooms",
+    x = "Number of Bedrooms",
+    y = "Price (in USD)") +
+  myTheme
+
+
+p2 <- ggplot(data = housing, aes(x = nbr_bed_room, y = price)) +
+  geom_smooth(method = "lm", se = F) +
+  geom_point()+
+  theme_minimal() + 
+  labs(
+    title = "Relationship Between Number of Bedrooms and Price",
+    x = "Number of Bedrooms",
+    y = "Price (in USD)") +
+  myTheme
+
+grid.arrange(p1, p2, ncol = 2)
+
+```
+
+### B3b. Describe in detail what the code is doing
+
+Plot `p2` shows the overall relationship: a scatterplot of all homes
+with a single linear regression trend line
+(`geom_smooth(method="lm", se=FALSE)`) fitted across the entire dataset.
+Plot `p1` does something more informative: it stratifies the
+relationship by `nbr_baths_total` by mapping bathrooms to color and
+forcing separate fitted lines via `group = as.ordered(nbr_baths_total)`,
+so you get a different regression line for each bathroom level;
+`grid.arrange(p1, p2, ncol=2)` then prints the two plots side-by-side
+for direct comparison.
+
+### B3c. Explain what the graphs show, relating to earlier issues
+
+The key point is that the “bedrooms → price” relationship changes when
+you control for bathrooms: the grouped plot (`p1`) shows the trend
+within each bathroom category, while the ungrouped plot (`p2`) shows the
+trend averaged across all categories mixed together. If the
+bathroom-group lines in `p1` look different from (or even contradict)
+the single overall line in `p2`, that means `nbr_baths_total` is a
+confounder: homes with more bedrooms also tend to have more bathrooms
+(and more total square footage), and bathrooms/size drive price
+strongly. e.
+
+### B3d. Ask an AI what the phenomenon is called and report the answer
+
+An AI will labeled this as Simpson’s paradox . The idea is that the
+overall association in the pooled data can look different from the
+association within subgroups, because the subgroup variable (here,
+bathrooms) is correlated with both the predictor (bedrooms) and the
+response (price), distorting the aggregated trend.
